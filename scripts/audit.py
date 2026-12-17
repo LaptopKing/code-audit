@@ -189,9 +189,15 @@ def main(argv: list[str] | None = None) -> int:
     if a.diff is not None:
         if not a.diff.is_file():
             sys.exit(f"Baseline file not found: {a.diff}")
-        prev_facts = json.loads(a.diff.read_text())
+        try:
+            prev_facts = json.loads(a.diff.read_text())
+        except (OSError, ValueError) as exc:
+            sys.exit(f"Failed to read baseline file {a.diff}: {exc}")
     elif a.diff_prev and cache_path.is_file():
-        prev_facts = json.loads(cache_path.read_text())
+        try:
+            prev_facts = json.loads(cache_path.read_text())
+        except (OSError, ValueError) as exc:
+            sys.exit(f"Failed to read cached baseline {cache_path}: {exc}")
 
     try:
         facts, out_path = scan.scan_scope(
@@ -205,7 +211,10 @@ def main(argv: list[str] | None = None) -> int:
         a.save_baseline.write_text(json.dumps(facts, indent=1))
 
     notes_path = out_path.with_name("notes.json")
-    notes = json.loads(notes_path.read_text()) if notes_path.exists() else {}
+    try:
+        notes = json.loads(notes_path.read_text()) if notes_path.exists() else {}
+    except (OSError, ValueError) as exc:
+        sys.exit(f"Failed to read notes file {notes_path}: {exc}")
     diff = diff_facts(prev_facts, facts) if prev_facts is not None else None
     gate_requested = bool(a.fail_on or a.min_test_pct is not None or a.fail_on_regression)
     gate = evaluate_gate(facts, notes, diff, a.fail_on, a.min_test_pct, a.fail_on_regression)

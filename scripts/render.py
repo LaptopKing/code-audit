@@ -11,6 +11,7 @@ import json
 import re
 import os
 import subprocess
+import sys
 import unicodedata
 from pathlib import Path
 
@@ -421,9 +422,18 @@ def main():
     ap.add_argument("--rows", type=int)
     ap.add_argument("--cols", type=int)
     a = ap.parse_args()
-    facts = json.loads(Path(a.facts).read_text())
-    notes_path = Path(a.facts).with_name("notes.json")
-    notes = json.loads(notes_path.read_text()) if notes_path.exists() else {}
+    facts_path = Path(a.facts)
+    if not facts_path.is_file():
+        sys.exit(f"Facts file not found: {facts_path}")
+    try:
+        facts = json.loads(facts_path.read_text())
+    except (OSError, ValueError) as exc:
+        sys.exit(f"Failed to read facts file {facts_path}: {exc}")
+    notes_path = facts_path.with_name("notes.json")
+    try:
+        notes = json.loads(notes_path.read_text()) if notes_path.exists() else {}
+    except (OSError, ValueError) as exc:
+        sys.exit(f"Failed to read notes file {notes_path}: {exc}")
     rows, cols = term_size()
     p = Page(a.rows or rows, a.cols or cols)
     PAGES[a.page](p, facts, notes, max(1, a.n), a.filter)

@@ -35,6 +35,7 @@ CONFIG_NAME = re.compile(r"(^|\.)(config|conf|setup)\.[a-z]+$|^(vite|jest|webpac
                          r"eslint|prettier|tailwind|postcss|vitest|playwright)\b", re.I)
 TEST_NAME = re.compile(r"\.(test|spec)\.[cm]?[jt]sx?$|^test_.*\.py$|_test\.(py|go)$|Test\.java$")
 TEST_DIRS = {"test", "tests", "__tests__", "spec", "e2e"}
+FIXTURE_DIRS = {"fixtures", "__fixtures__", "__mocks__", "testdata", "mocks"}
 
 KIND_WORDS = [
     ("routes/api", {"routes", "route", "controllers", "controller", "api", "endpoints", "handlers"}),
@@ -140,13 +141,17 @@ def list_files(scope):
     globs = sum((["-g", f"!**/{d}/**"] for d in SKIP_DIRS), [])
     code, out, _ = run(["rg", "--files", *globs, "-g", "!*.min.js", str(scope)])
     if code not in (0, 1):
-        sys.exit("rg --files failed")
+        raise RuntimeError("rg --files failed")
     return sorted(Path(line).resolve() for line in out.splitlines() if line)
 
 
 def is_test(rel):
     parts = set(Path(rel).parts[:-1])
     return bool(TEST_NAME.search(Path(rel).name)) or bool(parts & TEST_DIRS)
+
+
+def is_fixture(rel):
+    return bool(set(Path(rel).parts[:-1]) & FIXTURE_DIRS)
 
 
 def kind_of(rel):
@@ -202,6 +207,7 @@ def test_facts(root, scope, files, repo_files, sizes):
     """Modules come from the scope; tests come from the whole repo, because a
     scoped folder is usually tested from a test/ dir elsewhere."""
     src = [f for f in files if f.suffix in TESTABLE_EXT and not is_test(f.relative_to(scope))
+           and not is_fixture(f.relative_to(scope))
            and not CONFIG_NAME.search(f.name) and not f.name.endswith(".d.ts")]
     tests = [f for f in repo_files if f.suffix in TESTABLE_EXT and is_test(f.relative_to(root))]
     src_set = {str(f) for f in src}
@@ -479,9 +485,12 @@ def security_facts(root, scope, routes, use_tools, history):
     for rule, sev, pat, why in SEC_PATTERNS:
         for f, line, text in rg_lines(scope, pat, ["-P"] if "(?!" in pat or "(?i)" in pat else []):
             rel = f.relative_to(scope)
-            if is_test(rel) and rule != "hardcoded-secret":
+            non_prod = is_test(rel) or is_fixture(rel)
+            if rule != "hardcoded-secret" and text.lstrip().startswith(("#", "//")):
                 continue
-            findings.append({"rule": rule, "sev": "low" if is_test(rel) else sev, "file": str(f.relative_to(root)),
+            if non_prod and rule != "hardcoded-secret":
+                continue
+            findings.append({"rule": rule, "sev": "low" if non_prod else sev, "file": str(f.relative_to(root)),
                              "line": line, "text": text[:160], "why": why, "source": "pattern"})
     code, out, _ = run(["git", "-C", str(scope), "ls-files", "--full-name", "."])
     tracked_secrets = [p for p in out.splitlines() if SECRET_FILE_RE.search(p) and not p.endswith(".example")]
@@ -635,8 +644,15 @@ def scan_scope(scope_path, callers=(), no_tools=False, history=False, write_cach
         if not shutil.which(tool):
             raise RuntimeError(f"{tool} is required")
     scope = Path(scope_path).resolve()
+    if not scope.exists():
+        raise RuntimeError(f"Scope path not found: {scope}")
+    if not scope.is_dir():
+        raise RuntimeError(f"Scope path is not a directory: {scope}")
     root = git_root(scope) or scope
     caller_paths = [Path(c).resolve() for c in callers]
+    for c in caller_paths:
+        if not c.exists() or not c.is_dir():
+            raise RuntimeError(f"Caller path is not a directory: {c}")
     files = [f for f in list_files(scope) if f.is_file()]
     sizes = scc_sizes(scope)
 
@@ -650,7 +666,7 @@ def scan_scope(scope_path, callers=(), no_tools=False, history=False, write_cach
         "tests": test_facts(root, scope, files, files if scope == root else list_files(root), sizes),
         "structure": structure_facts(root, scope, files, sizes),
         "shape": shape_facts(root, scope, files, files if scope == root else list_files(root), sizes,
-                             read, is_test),
+                             read, lambda rel: is_test(rel) or is_fixture(rel)),
         "links": links,
         "security": security_facts(root, scope, links["routes"], not no_tools, history),
     }

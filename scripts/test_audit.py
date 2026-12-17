@@ -2,6 +2,8 @@
 import contextlib
 import io
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -80,6 +82,50 @@ class AuditCLITest(unittest.TestCase):
             self.assertIn("gate", payload)
             self.assertIn("remediations", payload)
             self.assertEqual(payload["remediations"][0]["rule"], "code-eval")
+
+    def test_missing_path_and_corrupt_json_have_no_traceback(self) -> None:
+        scripts_dir = Path(__file__).resolve().parent
+        missing = "/tmp/code-audit-does-not-exist-xyz"
+        for script in ("scan.py", "render.py", "audit.py"):
+            proc = subprocess.run(
+                [sys.executable, str(scripts_dir / script), missing],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertNotIn("Traceback", proc.stdout + proc.stderr)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bad_json = Path(tmp) / "bad.json"
+            bad_json.write_text("{not-valid-json")
+            proc = subprocess.run(
+                [sys.executable, str(scripts_dir / "render.py"), str(bad_json)],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertNotIn("Traceback", proc.stdout + proc.stderr)
+
+    def test_security_facts_skips_fixtures_and_comments(self) -> None:
+        import scan as scan_mod
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "fixtures").mkdir()
+            (root / "fixtures" / "sample.py").write_text(
+                "eval(x)\nAPI_KEY = 'supersecretvalue12345'\n",
+                encoding="utf-8",
+            )
+            (root / "app.py").write_text(
+                "# eval(commented_out)\nprint('ok')\n",
+                encoding="utf-8",
+            )
+            sec = scan_mod.security_facts(root, root, [], use_tools=False, history=False)
+            rules = [(f["rule"], f["sev"], f["file"]) for f in sec["findings"]]
+            self.assertIn(("hardcoded-secret", "low", "fixtures/sample.py"), rules)
+            self.assertFalse(any(r[0] == "code-eval" for r in rules))
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 """Tests for shape.py. Run: python3 -m pytest -q test_shape.py (or python3 test_shape.py)."""
 import tempfile
+import unittest
 from pathlib import Path
 
 import shape
@@ -124,6 +125,14 @@ def test_dead_code_finds_unused_export_and_unimported_file():
         unused, unimported = shape.dead_code(root, files, files, read)
         assert {u["name"] for u in unused} == {"lonely", "orphan"}
         assert unimported == ["orphan.js"]
+
+
+class ShapeTest(unittest.TestCase):
+    def test_shape_suite(self) -> None:
+        for name, fn in list(globals().items()):
+            if name.startswith("test_") and callable(fn):
+                with self.subTest(name=name):
+                    fn()
 
 
 if __name__ == "__main__":
