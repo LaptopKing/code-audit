@@ -11,6 +11,7 @@ Prints the path of the written facts.json.
 """
 import argparse
 import datetime as dt
+import functools
 import hashlib
 import json
 import os
@@ -165,6 +166,7 @@ def kind_of(rel):
     return (parts[-1] if parts else "(root)")
 
 
+@functools.lru_cache(maxsize=4096)
 def read(path):
     try:
         return path.read_text(errors="replace")
@@ -455,10 +457,12 @@ def link_facts(root, scope, callers, files):
                if not is_test(f.relative_to(scope))]
 
     sinks = defaultdict(lambda: defaultdict(int))
-    for kind, pat in SINK_PATTERNS.items():
-        for f, _, _ in rg_lines(scope, pat):
-            if not is_test(f.relative_to(scope)):
-                sinks[kind][str(f.relative_to(root))] += 1
+    with ThreadPoolExecutor(max_workers=min(8, max(1, len(SINK_PATTERNS)))) as pool:
+        futures = {kind: pool.submit(rg_lines, scope, pat) for kind, pat in SINK_PATTERNS.items()}
+        for kind, fut in futures.items():
+            for f, _, _ in fut.result():
+                if not is_test(f.relative_to(scope)):
+                    sinks[kind][str(f.relative_to(root))] += 1
     return {
         "routes": routes,
         "unmatched_calls": unmatched_calls[:60],
@@ -482,16 +486,21 @@ def sev_from_score(score):
 
 def security_facts(root, scope, routes, use_tools, history):
     findings = []
-    for rule, sev, pat, why in SEC_PATTERNS:
-        for f, line, text in rg_lines(scope, pat, ["-P"] if "(?!" in pat or "(?i)" in pat else []):
-            rel = f.relative_to(scope)
-            non_prod = is_test(rel) or is_fixture(rel)
-            if rule != "hardcoded-secret" and text.lstrip().startswith(("#", "//")):
-                continue
-            if non_prod and rule != "hardcoded-secret":
-                continue
-            findings.append({"rule": rule, "sev": "low" if non_prod else sev, "file": str(f.relative_to(root)),
-                             "line": line, "text": text[:160], "why": why, "source": "pattern"})
+    with ThreadPoolExecutor(max_workers=min(8, max(1, len(SEC_PATTERNS)))) as pool:
+        futures = [
+            (rule, sev, why, pool.submit(rg_lines, scope, pat, ["-P"] if "(?!" in pat or "(?i)" in pat else []))
+            for rule, sev, pat, why in SEC_PATTERNS
+        ]
+        for rule, sev, why, fut in futures:
+            for f, line, text in fut.result():
+                rel = f.relative_to(scope)
+                non_prod = is_test(rel) or is_fixture(rel)
+                if rule != "hardcoded-secret" and text.lstrip().startswith(("#", "//")):
+                    continue
+                if non_prod and rule != "hardcoded-secret":
+                    continue
+                findings.append({"rule": rule, "sev": "low" if non_prod else sev, "file": str(f.relative_to(root)),
+                                 "line": line, "text": text[:160], "why": why, "source": "pattern"})
     code, out, _ = run(["git", "-C", str(scope), "ls-files", "--full-name", "."])
     tracked_secrets = [p for p in out.splitlines() if SECRET_FILE_RE.search(p) and not p.endswith(".example")]
     for p in tracked_secrets:
@@ -653,7 +662,9 @@ def scan_scope(scope_path, callers=(), no_tools=False, history=False, write_cach
     for c in caller_paths:
         if not c.exists() or not c.is_dir():
             raise RuntimeError(f"Caller path is not a directory: {c}")
+    read.cache_clear()
     files = [f for f in list_files(scope) if f.is_file()]
+    repo_files = files if scope == root else list_files(root)
     sizes = scc_sizes(scope)
 
     links = link_facts(root, scope, caller_paths, files)
@@ -663,9 +674,9 @@ def scan_scope(scope_path, callers=(), no_tools=False, history=False, write_cach
         "generated": dt.datetime.now().strftime("%Y-%m-%d %H:%M"),
         "files_total": len(files),
         "code_files": sum(1 for f in files if f.suffix in CODE_EXT),
-        "tests": test_facts(root, scope, files, files if scope == root else list_files(root), sizes),
+        "tests": test_facts(root, scope, files, repo_files, sizes),
         "structure": structure_facts(root, scope, files, sizes),
-        "shape": shape_facts(root, scope, files, files if scope == root else list_files(root), sizes,
+        "shape": shape_facts(root, scope, files, repo_files, sizes,
                              read, lambda rel: is_test(rel) or is_fixture(rel)),
         "links": links,
         "security": security_facts(root, scope, links["routes"], not no_tools, history),
