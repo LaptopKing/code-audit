@@ -630,23 +630,17 @@ def run_npm_audit(scope, root, findings):
     return "ran"
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("scope")
-    ap.add_argument("--callers", nargs="*", default=[], help="other projects that call this one (e.g. a plugin)")
-    ap.add_argument("--history", action="store_true", help="gitleaks scans the whole git history")
-    ap.add_argument("--no-tools", action="store_true", help="skip semgrep/gitleaks/osv/npm audit")
-    a = ap.parse_args()
+def scan_scope(scope_path, callers=(), no_tools=False, history=False, write_cache=True):
     for tool in ("rg", "scc"):
         if not shutil.which(tool):
-            sys.exit(f"{tool} is required")
-    scope = Path(a.scope).resolve()
+            raise RuntimeError(f"{tool} is required")
+    scope = Path(scope_path).resolve()
     root = git_root(scope) or scope
-    callers = [Path(c).resolve() for c in a.callers]
+    caller_paths = [Path(c).resolve() for c in callers]
     files = [f for f in list_files(scope) if f.is_file()]
     sizes = scc_sizes(scope)
 
-    links = link_facts(root, scope, callers, files)
+    links = link_facts(root, scope, caller_paths, files)
     facts = {
         "scope": str(scope.relative_to(root)) if scope != root else ".",
         "root": str(root),
@@ -658,13 +652,28 @@ def main():
         "shape": shape_facts(root, scope, files, files if scope == root else list_files(root), sizes,
                              read, is_test),
         "links": links,
-        "security": security_facts(root, scope, links["routes"], not a.no_tools, a.history),
+        "security": security_facts(root, scope, links["routes"], not no_tools, history),
     }
     slug = hashlib.sha1(str(scope).encode()).hexdigest()[:10]
     out_dir = Path.home() / ".cache" / "code-audit" / f"{scope.name}-{slug}"
-    out_dir.mkdir(parents=True, exist_ok=True)
     out = out_dir / "facts.json"
-    out.write_text(json.dumps(facts, indent=1))
+    if write_cache:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(facts, indent=1))
+    return facts, out
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("scope")
+    ap.add_argument("--callers", nargs="*", default=[], help="other projects that call this one (e.g. a plugin)")
+    ap.add_argument("--history", action="store_true", help="gitleaks scans the whole git history")
+    ap.add_argument("--no-tools", action="store_true", help="skip semgrep/gitleaks/osv/npm audit")
+    a = ap.parse_args()
+    try:
+        _, out = scan_scope(a.scope, callers=a.callers, no_tools=a.no_tools, history=a.history, write_cache=True)
+    except RuntimeError as exc:
+        sys.exit(str(exc))
     print(out)
 
 

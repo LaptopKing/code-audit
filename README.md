@@ -4,6 +4,48 @@ A [Claude Code](https://claude.com/claude-code) skill that audits a repo or fold
 as a one-screen terminal dashboard: **tests**, **code structure**, **code links** (entry point → final
 effect) and **security**.
 
+## Try it in 10 seconds (no agent required)
+
+Run the standalone CLI directly on any repo:
+
+```bash
+python3 scripts/audit.py . --no-tools
+```
+
+```text
+AUDIT · . · 9 code files · 2026-12-17 05:16
+────────────────────────────────────────────────────────────────────────────
+TESTS     █████░░░░░  50%  3/6 modules · 18 cases
+STRUCTURE ?    size D fn B nest C name F copy A dead D · files >1000: 0, >6…
+LINKS     0 routes (0 with known callers) · 12 CLI · 0 workers · 0 traced c…
+SECURITY  🔴 1 high · 🟠 2 med · 🟡 3 low · patterns only, scanners skipped
+────────────────────────────────────────────────────────────────────────────
+TOP ISSUES
+1. 🔴 TLS certificate check disabled   scripts/scan.py:98
+2. 🟠 query object from request        scripts/scan.py:95
+3. 🟠 raw HTML injection               scripts/scan.py:97
+  +1 more → 'overview 2'
+────────────────────────────────────────────────────────────────────────────
+next: tests · structure · kinds · links · security   (add a number for the …
+
+REMEDIATION
+  🔴 tls-off: Enable TLS certificate verification in production; never disable rejectUnauthorized/verify.
+  🟠 nosql-injection: Pick explicit fields and coerce types instead of passing req.body/req.query directly.
+  🟠 xss: Render text safely or sanitize HTML with DOMPurify before v-html/innerHTML.
+  🟡 weak-hash: Use sha256+ for integrity or bcrypt/argon2/scrypt for passwords.
+```
+
+### CI & Diff Gating
+
+```bash
+# Fail CI if any high-severity finding exists or module test coverage < 50%
+python3 scripts/audit.py . --fail-on high --min-test-pct 50
+
+# Save a baseline, then fail only on new regressions (new high/med findings or coverage drop)
+python3 scripts/audit.py . --save-baseline .audit-baseline.json
+python3 scripts/audit.py . --diff .audit-baseline.json --fail-on-regression
+```
+
 ## Install
 
 Needs `git` and Python 3.8+. The installer copies the skill into your agent's skills folder, so it
