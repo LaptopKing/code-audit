@@ -149,7 +149,7 @@ def page_overview(p, f, notes, n, flt):
     cov = f" · report {t['coverage_report']['lines_pct']}% lines" if t["coverage_report"] else ""
     p.add(f"TESTS     {bar(pct)} {pct:4.0%}  {t['modules_tested']}/{t['modules_total']} modules · "
           f"{t['cases']} cases{cov}")
-    grade = notes.get("structure", {}).get("grade", "?")
+    grade = notes.get("structure", {}).get("grade") or f.get("shape", {}).get("grade_hint", "?")
     sh = f.get("shape")
     if sh:
         short_labels = {"size": "size", "functions": "fn", "nesting": "nest", "naming": "name",

@@ -127,6 +127,30 @@ class AuditCLITest(unittest.TestCase):
             self.assertIn(("hardcoded-secret", "low", "fixtures/sample.py"), rules)
             self.assertFalse(any(r[0] == "code-eval" for r in rules))
 
+    def test_diff_facts_and_overview_grade_fallback(self) -> None:
+        prev = {
+            "tests": {"modules_total": 4, "modules_tested": 3, "cases": 5, "untested_largest": [{"path": "a.py", "code": 10}]},
+            "shape": {"files": {"over_big": 1}, "duplication": {"pct": 0.0}},
+            "security": {"findings": []},
+        }
+        curr = {
+            "tests": {"modules_total": 4, "modules_tested": 2, "cases": 5, "untested_largest": [{"path": "a.py", "code": 10}, {"path": "b.py", "code": 20}]},
+            "shape": {"files": {"over_big": 3}, "duplication": {"pct": 2.5}},
+            "security": {"findings": []},
+        }
+        diff = audit.diff_facts(prev, curr)
+        self.assertEqual(diff["newly_untested_modules"], ["b.py"])
+        self.assertEqual(diff["files_over_600_delta"], 2)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "app"
+            repo.mkdir()
+            (repo / "a.js").write_text("export function a() { return 1; }\n")
+            code, out, _ = self._run_audit([str(repo), "--no-tools", "--page", "overview"])
+            self.assertEqual(code, 0)
+            self.assertNotIn("STRUCTURE ?", out)
+            self.assertRegex(out, r"STRUCTURE [A-F]\b")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -40,6 +40,13 @@ def _test_pct(facts: dict) -> float:
     return round(100.0 * t.get("modules_tested", 0) / total, 1)
 
 
+def _untested_paths(facts: dict) -> set[str]:
+    tests = facts.get("tests", {})
+    if "untested_largest" in tests:
+        return {u["path"] for u in tests.get("untested_largest", []) if isinstance(u, dict) and u.get("path")}
+    return set(tests.get("untested", []))
+
+
 def _finding_key(f: dict) -> tuple[str, str, str]:
     return (str(f.get("rule", "")), str(f.get("file", "")), str(f.get("text", "")))
 
@@ -68,8 +75,8 @@ def diff_facts(prev: dict, curr: dict) -> dict:
             resolved_findings.append(f)
             seen_res[k] += 1
 
-    prev_untested = set(prev.get("tests", {}).get("untested", []))
-    curr_untested = set(curr.get("tests", {}).get("untested", []))
+    prev_untested = _untested_paths(prev)
+    curr_untested = _untested_paths(curr)
     newly_untested = sorted(curr_untested - prev_untested)
 
     prev_pct = _test_pct(prev)
@@ -82,7 +89,8 @@ def diff_facts(prev: dict, curr: dict) -> dict:
         "test_cases_delta": curr.get("tests", {}).get("cases", 0) - prev.get("tests", {}).get("cases", 0),
         "newly_untested_modules": newly_untested,
         "files_over_600_delta": (
-            curr.get("structure", {}).get("over_600", 0) - prev.get("structure", {}).get("over_600", 0)
+            curr.get("shape", {}).get("files", {}).get("over_big", curr.get("structure", {}).get("over_600", 0))
+            - prev.get("shape", {}).get("files", {}).get("over_big", prev.get("structure", {}).get("over_600", 0))
         ),
         "dup_pct_delta": round(
             curr.get("shape", {}).get("duplication", {}).get("pct", 0.0)
